@@ -1,0 +1,201 @@
+=================================
+FILE PATH: settings.gradle.kts
+=================================
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "ShortsBlocker"
+include(":app")
+
+=================================
+FILE PATH: build.gradle.kts
+=================================
+plugins {
+    id("com.android.application") version "8.5.2" apply false
+    id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+}
+
+=================================
+FILE PATH: app/build.gradle.kts
+=================================
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.example.shortsblocker"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.example.shortsblocker"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+=================================
+FILE PATH: app/src/main/AndroidManifest.xml
+=================================
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:label="Shorts Blocker"
+        android:theme="@android:style/Theme.DeviceDefault.Light">
+
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".ShortsBlockerService"
+            android:exported="true"
+            android:label="Shorts Blocker"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+    </application>
+</manifest>
+
+=================================
+FILE PATH: app/src/main/res/xml/accessibility_service_config.xml
+=================================
+<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeViewClicked"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRetrieveWindowContent="true"
+    android:packageNames="com.google.android.youtube"
+    android:description="@string/service_description"
+    android:notificationTimeout="100" />
+
+=================================
+FILE PATH: app/src/main/res/values/strings.xml
+=================================
+<resources>
+    <string name="service_description">Closes YouTube when the Shorts button is tapped. Nothing else is read or stored.</string>
+</resources>
+
+=================================
+FILE PATH: app/src/main/java/com/example/shortsblocker/Main.kt
+=================================
+package com.example.shortsblocker
+
+import android.accessibilityservice.AccessibilityService
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 96, 48, 48)
+        }
+        layout.addView(TextView(this).apply {
+            text = "Shorts Blocker\n\nEnable 'Shorts Blocker' in Accessibility settings. " +
+                "YouTube will close when you tap the Shorts button; everything else works normally."
+            textSize = 16f
+        })
+        layout.addView(Button(this).apply {
+            text = "Open Accessibility Settings"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+        setContentView(layout)
+    }
+}
+
+class ShortsBlockerService : AccessibilityService() {
+
+    private var lastTrigger = 0L
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || event.packageName != "com.google.android.youtube") return
+        if (event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return
+        val node = event.source ?: return
+        if (isShortsButton(node)) closeYouTube()
+    }
+
+    private fun isShortsButton(start: AccessibilityNodeInfo): Boolean {
+        var n: AccessibilityNodeInfo? = start
+        var depth = 0
+        while (n != null && depth < 4) {
+            val text = n.text?.toString()?.trim()
+            val desc = n.contentDescription?.toString()?.trim()
+            if (text.equals("Shorts", true) || desc.equals("Shorts", true)) return true
+            n = n.parent
+            depth++
+        }
+        return false
+    }
+
+    private fun closeYouTube() {
+        val now = System.currentTimeMillis()
+        if (now - lastTrigger < 1500) return
+        lastTrigger = now
+        performGlobalAction(GLOBAL_ACTION_HOME)
+    }
+
+    override fun onInterrupt() {}
+}
+
+=================================
+FILE PATH: .github/workflows/build.yml
+=================================
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShortsBlocker-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
